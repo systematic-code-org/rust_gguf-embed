@@ -201,7 +201,7 @@ impl GgufEmbedder {
         })
     }
 
-    fn ctx_params(n_ctx: u32, max_seqs: i32) -> LlamaContextParams {
+    pub(crate) fn ctx_params(n_ctx: u32, max_seqs: i32) -> LlamaContextParams {
         let threads = std::thread::available_parallelism().map(|n| n.get() as i32).unwrap_or(4);
         LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(n_ctx))
@@ -210,6 +210,7 @@ impl GgufEmbedder {
             .with_n_threads(threads)
             .with_n_threads_batch(threads)
             .with_embeddings(true)
+            // Another pooling needs a new `embedding_gemma::FORMAT`.
             .with_pooling_type(LlamaPoolingType::Mean)
             .with_n_seq_max(max_seqs as u32)
             // Without this, llama.cpp splits n_ctx evenly across n_seq_max

@@ -22,6 +22,11 @@ let embedder = GgufEmbedder::new(gguf_path, config).await?;
 let vectors = embedder.embed_batch(&texts).await?;
 ```
 
+Texts are embedded as given. For EmbeddingGemma, write them with
+`embedding_gemma::query_text` and `embedding_gemma::document_text` first, and
+store `embedding_gemma::FORMAT` with the vectors: it names the wording and how
+this crate makes a vector (pooling, cutting, normalizing).
+
 ## `catuskoti` feature
 
 Off by default. Turns on `impl catuskoti::traits::Embedder for GgufEmbedder`,

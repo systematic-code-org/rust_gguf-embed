@@ -20,6 +20,7 @@ pub use llama_cpp_2;
 
 mod backend;
 mod embedder;
+pub mod embedding_gemma;
 mod vector;
 
 pub use backend::{backend, gpu_layers_override};
