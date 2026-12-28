@@ -69,6 +69,10 @@ fn finish(failures: Vec<String>) {
 #[tokio::test]
 #[ignore = "loads the real GGUF model"]
 async fn cpu_and_gpu_agree_at_token_boundaries() {
+    assert!(
+        gguf_embed::backend().expect("llama backend").supports_gpu_offload(),
+        "no GPU in this build: this would compare CPU with CPU"
+    );
     let cpu = load(Some(0)).await;
     let gpu = load(None).await;
     let mut failures = Vec::new();
