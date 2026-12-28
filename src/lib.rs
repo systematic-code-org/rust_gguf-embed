@@ -50,6 +50,8 @@ pub enum GgufEmbedError {
     ReadEmbedding(String),
     #[error(transparent)]
     Validation(#[from] EmbeddingError),
+    #[error("invalid embedder setting {field}: {reason}")]
+    InvalidConfig { field: &'static str, reason: String },
     #[error("embed() returned no output for non-empty input")]
     EmptyResult,
 }

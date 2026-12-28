@@ -76,6 +76,28 @@ impl GgufEmbedderConfig {
     }
 }
 
+/// Refuses settings this crate cannot run with, before any model is read.
+/// `n_ctx` must be a multiple of 256 from 256 to 8192 (the llama.cpp batch
+/// and KV-cache sizing this crate relies on); `max_seqs` from 1 to 256. The
+/// dimension is also checked against the model's output width in
+/// `load_blocking`, because that width is only known once the model is loaded.
+fn check_settings(config: &GgufEmbedderConfig) -> Result<(), GgufEmbedError> {
+    let invalid = |field: &'static str, reason: String| GgufEmbedError::InvalidConfig { field, reason };
+    if !(256..=8192).contains(&config.n_ctx) || config.n_ctx % 256 != 0 {
+        return Err(invalid(
+            "n_ctx",
+            format!("{} is not a multiple of 256 from 256 to 8192", config.n_ctx),
+        ));
+    }
+    if !(1..=256).contains(&config.max_seqs) {
+        return Err(invalid("max_seqs", format!("{} is not from 1 to 256", config.max_seqs)));
+    }
+    if config.dimension == 0 {
+        return Err(invalid("dimension", "must be at least 1".into()));
+    }
+    Ok(())
+}
+
 /// Greedily packs chunk token-counts into buckets bounded by `max_tokens`
 /// total and `max_seqs` items, preserving input order. A single chunk
 /// whose own count exceeds `max_tokens` still gets a one-item bucket —
@@ -204,7 +226,15 @@ impl GgufEmbedder {
     }
 
     fn load_blocking(gguf_path: PathBuf, config: GgufEmbedderConfig) -> Result<Self, GgufEmbedError> {
+        check_settings(&config)?;
         let model = get_or_load_model(&gguf_path, config.gpu_layers)?;
+        let width = usize::try_from(model.n_embd_out()).unwrap_or(0);
+        if config.dimension > width {
+            return Err(GgufEmbedError::InvalidConfig {
+                field: "dimension",
+                reason: format!("{} is above the model's output width {width}", config.dimension),
+            });
+        }
         let backend = backend()?;
         let loaded = ModelAndContext::new(model, backend, Self::ctx_params(config.n_ctx, config.max_seqs))?;
         Ok(Self {
@@ -498,6 +528,45 @@ mod tests {
     }
 
     #[test]
+    fn bad_settings_are_refused_before_the_model_is_read() {
+        // The path does not exist: a settings refusal must come first, not a
+        // model-load error.
+        let missing = PathBuf::from("gguf-embed-no-such-model.gguf");
+        let base = || GgufEmbedderConfig::new(128);
+        let cases: [(&str, GgufEmbedderConfig); 8] = [
+            ("n_ctx", base().with_n_ctx(0)),
+            ("n_ctx", base().with_n_ctx(100)),
+            ("n_ctx", base().with_n_ctx(2050)),
+            ("n_ctx", base().with_n_ctx(8448)),
+            ("max_seqs", base().with_max_seqs(0)),
+            ("max_seqs", base().with_max_seqs(257)),
+            ("max_seqs", base().with_max_seqs(-1)),
+            ("dimension", GgufEmbedderConfig::new(0)),
+        ];
+        for (field, config) in cases {
+            match GgufEmbedder::load_blocking(missing.clone(), config) {
+                Err(GgufEmbedError::InvalidConfig { field: got, .. }) => assert_eq!(got, field),
+                Err(other) => panic!("{field}: expected InvalidConfig, got {other}"),
+                Ok(_) => panic!("{field}: a bad setting was accepted"),
+            }
+        }
+    }
+
+    #[test]
+    fn settings_at_their_limits_are_accepted() {
+        let base = || GgufEmbedderConfig::new(1);
+        for config in [
+            base().with_n_ctx(256),
+            base().with_n_ctx(8192),
+            base().with_n_ctx(2048),
+            base().with_max_seqs(1),
+            base().with_max_seqs(256),
+        ] {
+            check_settings(&config).expect("a setting at its limit was refused");
+        }
+    }
+
+    #[test]
     fn ctx_params_caps_threads_at_four() {
         let params = GgufEmbedder::ctx_params(2048, 8);
         assert!(params.n_threads() <= 4, "n_threads {} > 4", params.n_threads());
@@ -693,6 +762,30 @@ mod tests {
                 (var, PathBuf::from(path))
             })
             .collect()
+    }
+
+    #[tokio::test]
+    #[ignore = "loads the real GGUF models: set GGUF and GGUF_2"]
+    async fn dimension_is_checked_against_each_models_output_width() {
+        for (var, path) in both_models() {
+            let gpu = test_config().gpu_layers;
+            let probe = GgufEmbedder::new(path.clone(), GgufEmbedderConfig::new(1).with_gpu_layers(gpu))
+                .await
+                .expect("load probe");
+            let width = usize::try_from(probe.loaded.model.n_embd_out()).expect("positive width");
+            drop(probe);
+
+            let too_wide = GgufEmbedderConfig::new(width + 1).with_gpu_layers(gpu);
+            match GgufEmbedder::new(path.clone(), too_wide).await {
+                Err(GgufEmbedError::InvalidConfig { field: "dimension", .. }) => {}
+                Err(other) => panic!("{var}: width {width} + 1: expected InvalidConfig, got {other}"),
+                Ok(_) => panic!("{var}: a dimension above the width {width} was accepted"),
+            }
+            let at_width = GgufEmbedderConfig::new(width).with_gpu_layers(gpu);
+            GgufEmbedder::new(path, at_width)
+                .await
+                .unwrap_or_else(|e| panic!("{var}: a dimension equal to the width {width} was refused: {e}"));
+        }
     }
 
     #[tokio::test]
