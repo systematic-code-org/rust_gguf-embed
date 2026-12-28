@@ -45,9 +45,11 @@ pub struct GgufEmbedderConfig {
 }
 
 impl GgufEmbedderConfig {
-    /// EmbeddingGemma is trained at a 2048-token context; 8 max sequences
-    /// per batch is a reasonable default bound on per-batch KV-cache
-    /// bookkeeping (see [`bucket_by_token_budget`]).
+    /// Default 2048, the EmbeddingGemma 1 limit. EmbeddingGemma 2 takes up to
+    /// 8192; set it with `with_n_ctx`. Do not exceed 8192.
+    ///
+    /// 8 max sequences per batch is a reasonable default bound on per-batch
+    /// KV-cache bookkeeping (see [`bucket_by_token_budget`]).
     pub fn new(dimension: usize) -> Self {
         Self {
             dimension,
