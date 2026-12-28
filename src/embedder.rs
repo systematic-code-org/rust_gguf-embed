@@ -433,6 +433,15 @@ mod tests {
     // Moved verbatim from episutra-frb's embedder.rs (2026-09-21 extraction)
     // — these test this crate's own behavior, not anything episutra-specific.
 
+    /// Removes a file when dropped (used for the test's temporary symlink).
+    struct RemoveOnDrop(PathBuf);
+
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     fn test_gguf_path() -> PathBuf {
         std::env::var("GGUF").map(PathBuf::from).unwrap_or_else(|_| {
             PathBuf::from("./.gguf-embed-cache/embeddinggemma-300m-qat-Q8_0.gguf")
@@ -549,7 +558,14 @@ mod tests {
     #[tokio::test]
     #[ignore = "loads the real GGUF model"]
     async fn model_is_freed_with_its_last_embedder_and_reloads_identically() {
-        let path = test_gguf_path();
+        // A path only this test uses, so its cache key is not shared with
+        // other tests running in parallel (they would keep the model alive).
+        let canonical = test_gguf_path().canonicalize().expect("canonical model path");
+        let link = std::env::temp_dir().join(format!("gguf-embed-freed-{}.gguf", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&canonical, &link).expect("symlink model");
+        let _cleanup = RemoveOnDrop(link.clone());
+        let path = link;
         let first = GgufEmbedder::new(path.clone(), test_config()).await.expect("load first");
         let second = GgufEmbedder::new(path.clone(), test_config()).await.expect("load second");
         assert!(
