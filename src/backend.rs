@@ -2,22 +2,32 @@
 //! per process — every `GgufEmbedder` (and any co-located llama.cpp-based
 //! generator a caller builds alongside it) must share this one instance.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use llama_cpp_2::llama_backend::LlamaBackend;
 
 static LLAMA_BACKEND: OnceLock<LlamaBackend> = OnceLock::new();
+/// Held across the check, the init and the set, so that threads calling
+/// `backend()` for the first time at once take turns: one initialises, the
+/// rest find it already set. Without it, the losers' `LlamaBackend::init`
+/// fails with `BackendAlreadyInitialized`, and they fail too.
+static INIT_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn backend() -> Result<&'static LlamaBackend, crate::GgufEmbedError> {
+    if let Some(b) = LLAMA_BACKEND.get() {
+        return Ok(b);
+    }
+    // A panic inside the lock only poisons it; nothing is half-set, so take
+    // the guard back.
+    let _guard = INIT_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     if LLAMA_BACKEND.get().is_none() {
-        if let Ok(b) = LlamaBackend::init() {
-            // Route llama.cpp / ggml C-layer logs into tracing so the
-            // caller's subscriber filter controls what reaches stderr. Must
-            // run once, after init(). Caller is responsible for having a
-            // tracing subscriber registered by the time embeds happen.
-            llama_cpp_2::send_logs_to_tracing(llama_cpp_2::LogOptions::default());
-            let _ = LLAMA_BACKEND.set(b);
-        }
+        let b = LlamaBackend::init().map_err(|_| crate::GgufEmbedError::BackendInit)?;
+        // Route llama.cpp / ggml C-layer logs into tracing so the caller's
+        // subscriber filter controls what reaches stderr. Must run once,
+        // after init(). Caller is responsible for having a tracing subscriber
+        // registered by the time embeds happen.
+        llama_cpp_2::send_logs_to_tracing(llama_cpp_2::LogOptions::default());
+        let _ = LLAMA_BACKEND.set(b);
     }
     LLAMA_BACKEND.get().ok_or(crate::GgufEmbedError::BackendInit)
 }
