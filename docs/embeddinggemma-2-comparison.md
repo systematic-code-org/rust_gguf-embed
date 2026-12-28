@@ -130,22 +130,31 @@ Cosine between the 80 vectors (40 notes, 40 queries, 768 wide) from `old-300m` a
 
 For reference, the same old binary on GPU against its own CPU run: `min=0.999818 mean=0.999931 n=80`.
 
-So the library change did not alter the 300m vectors in any way that matters. `embedding_gemma::FORMAT` stays
-`labels-1` for these numbers (see section 8 for the one change planned).
+So the library change did not alter the 300m vectors in any way that matters.
+
+**Format name.** The runs in this document were made with `embedding_gemma::FORMAT` = `labels-1`. The code has since
+moved to `labels-2` (commit `40ff060`): a text longer than `n_ctx` now keeps its end-of-text token. That changes only the
+vectors of texts longer than `n_ctx` (2048 by default). No text in this set is that long, so the numbers hold for `labels-2`.
+Checked with `count_tokens` on each model's tokenizer: the longest note is 92 tokens, the longest query 21, and the long
+timing text 509; all are under 2048. Vectors named `labels-1` must not be mixed with `labels-2` vectors.
 
 ## 6. Token boundaries
 
-`tests/token_boundaries.rs`, lengths 127 to 513 tokens, CPU against GPU and batch against alone. The lowest cosine in each test:
+`tests/token_boundaries.rs`: 13 lengths, 127 to 2049 tokens (127, 128, 129, 255, 256, 257, 511, 512, 513, 1025, 2047, 2048, 2049).
+Four tests per model. Run on the branch head `c5055ce` (with `labels-2`), with output printed so
+the cosines can be read: `GGUF=<model> cargo test --release --test token_boundaries -- --ignored --test-threads=1 --nocapture`.
+The CPU-against-GPU test now asserts that the build has a GPU.
 
-Both models ran on the new library (`gguf-embed` at commit `513cd08`, the boundary-test commit).
+Lowest cosine in each test (all 13 lengths, all 4 tests):
 
 | test | EmbeddingGemma 2 | 300m |
 |---|---|---|
-| CPU against GPU | 0.999944 (256 tokens) | 0.999627 (255 tokens) |
-| batch against alone | 0.999930 (127 tokens) | 0.999916 (127 tokens) |
-| batch totals (128/128, 128/129, 256/256, 256/257) | 1.000000 | 1.000000 |
+| CPU against GPU (13 lengths) | 0.999923 (2047 tokens) | 0.999627 (255 tokens) |
+| batch against alone (13 lengths × 3 texts × 2 devices) | 0.999930 (1025 tokens) | 0.999916 (1025 tokens) |
+| batch totals (128/128, 128/129, 256/256, 256/257; 2 texts × 2 devices) | 1.000000 | 1.000000 |
 
-All 4 tests pass for both models. Threshold 0.999; nothing was lowered.
+At the two lengths over the default `n_ctx` (2048 → 2049 tokens, the end token kept by `labels-2`), CPU against GPU is
+0.999940 (EmbeddingGemma 2) and 0.999950 (300m). Every test passes for both models. Threshold 0.999; nothing was lowered.
 
 ## 7. Limits
 
@@ -168,7 +177,7 @@ All 4 tests pass for both models. Threshold 0.999; nothing was lowered.
 
 ## 9. Run it on your own machine
 
-**Exact commit:** `gguf-embed` at `2bd03dc` (library and example) on branch `embeddinggemma-2`. The git pin is `llama-cpp-rs` at `d94c59486926bfbaa2e7ebfcf142fcfc3be24ede`, set in `Cargo.toml`.
+**Exact commit:** the measured binary was built from `gguf-embed` at `2bd03dc` (library and example) on branch `embeddinggemma-2`. Commits after it change `FORMAT` to `labels-2` (`40ff060`, see section 5) and add tests, but do not change the numbers above. For a fresh run, use the branch head. The git pin is `llama-cpp-rs` at `d94c59486926bfbaa2e7ebfcf142fcfc3be24ede`, set in `Cargo.toml`.
 
 **Build** (needs network the first time; llama.cpp is compiled, takes a few minutes):
 
