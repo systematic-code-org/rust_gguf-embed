@@ -83,7 +83,7 @@ impl GgufEmbedderConfig {
 /// `load_blocking`, because that width is only known once the model is loaded.
 fn check_settings(config: &GgufEmbedderConfig) -> Result<(), GgufEmbedError> {
     let invalid = |field: &'static str, reason: String| GgufEmbedError::InvalidConfig { field, reason };
-    if !(256..=8192).contains(&config.n_ctx) || config.n_ctx % 256 != 0 {
+    if !(256..=8192).contains(&config.n_ctx) || !config.n_ctx.is_multiple_of(256) {
         return Err(invalid(
             "n_ctx",
             format!("{} is not a multiple of 256 from 256 to 8192", config.n_ctx),
