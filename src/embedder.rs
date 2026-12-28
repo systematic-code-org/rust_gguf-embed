@@ -428,6 +428,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_poisoned_cache_lock_is_recovered() {
+        // Poison the cache: panic in another thread while it holds the lock.
+        let poisoner = std::thread::spawn(|| {
+            let _guard = MODEL_CACHE
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            panic!("poison the cache lock");
+        });
+        assert!(poisoner.join().is_err());
+        assert!(MODEL_CACHE.get().expect("cache initialised").is_poisoned());
+
+        // The next load must still reach the normal error for a bad file,
+        // not a poisoned-lock error.
+        let path = std::env::temp_dir().join(format!("gguf-embed-poison-{}.gguf", std::process::id()));
+        std::fs::write(&path, b"not a model").expect("write fake model");
+        let result = get_or_load_model(&path, None);
+        let _ = std::fs::remove_file(&path);
+        match result {
+            Err(GgufEmbedError::ModelLoad { path: failed, .. }) => assert_eq!(failed, path),
+            Err(other) => panic!("expected ModelLoad, got {other}"),
+            Ok(_) => panic!("loaded a model from a text file"),
+        }
+    }
+
     // ── Real-GGUF regression tests ───────────────────────────────────────
     //
     // `#[ignore]`d — these load an actual GGUF file. Set GGUF=/path/to/model.gguf
@@ -588,7 +614,7 @@ mod tests {
             .get()
             .expect("cache initialised")
             .lock()
-            .expect("cache lock")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&key)
             .and_then(Weak::upgrade);
         assert!(cached.is_none(), "cache entry still upgrades after the last embedder was dropped");
