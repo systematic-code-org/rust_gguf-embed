@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use gguf_embed::{GgufEmbedder, GgufEmbedderConfig};
 
 const DIM: usize = 768;
-const LENGTHS: [usize; 9] = [127, 128, 129, 255, 256, 257, 511, 512, 513];
+const LENGTHS: [usize; 13] = [127, 128, 129, 255, 256, 257, 511, 512, 513, 1025, 2047, 2048, 2049];
 const MIN_COS: f32 = 0.999;
 const WORDS: [&str; 8] = [" cat", " dog", " house", " tree", " water", " book", " green", " road"];
 
