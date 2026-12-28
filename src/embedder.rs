@@ -215,7 +215,11 @@ impl GgufEmbedder {
     }
 
     pub(crate) fn ctx_params(n_ctx: u32, max_seqs: i32) -> LlamaContextParams {
-        let threads = std::thread::available_parallelism().map(|n| n.get() as i32).unwrap_or(4);
+        // Capped at 4: on a busy machine, one thread per core makes CPU
+        // embedding nearly stop (llama.cpp's threads wait on each other).
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().min(4) as i32)
+            .unwrap_or(4);
         LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(n_ctx))
             .with_n_batch(n_ctx)
