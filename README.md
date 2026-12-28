@@ -22,6 +22,9 @@ let embedder = GgufEmbedder::new(gguf_path, config).await?;
 let vectors = embedder.embed_batch(&texts).await?;
 ```
 
+`embedder.count_tokens(text)` returns how many tokens `text` is embedded as,
+including the start and end tokens and before any cut at `n_ctx`.
+
 Texts are embedded as given. For EmbeddingGemma, write them with
 `embedding_gemma::query_text` and `embedding_gemma::document_text` first, and
 store `embedding_gemma::FORMAT` with the vectors: it names the wording and how
@@ -44,9 +47,10 @@ were correct inside episutra but stop being correct once shared: `eprintln!`
 heartbeat logging → `tracing::warn!`; a hardcoded env-var GPU-layers read →
 a `GgufEmbedderConfig` field (callers that want env-var control compute it
 themselves via `gpu_layers_override` and pass the result in); an unconditional
-`Box::leak` per construction → a path-keyed process-wide model cache (two
-constructions for the same GGUF path now share one leaked model instead of
-silently leaking a second); and `Box<dyn Error + Send + Sync>` + `format!`
+`Box::leak` per construction → a process-wide model cache keyed by GGUF path
+and GPU setting, holding weak references: two constructions with the same path
+and GPU setting share one model while either is alive, and the model is freed
+with its last embedder (a CPU and a GPU embedder for one file never share); and `Box<dyn Error + Send + Sync>` + `format!`
 strings → a `thiserror` enum, so a caller can distinguish "model missing" from
 a transient embed failure.
 

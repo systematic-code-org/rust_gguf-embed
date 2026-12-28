@@ -2,11 +2,12 @@ use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use llama_cpp_2::context::params::{LlamaContextParams, LlamaPoolingType};
 use llama_cpp_2::context::LlamaContext;
+use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::LlamaModel;
@@ -122,20 +123,24 @@ impl std::ops::DerefMut for SendLlamaContext {
     }
 }
 
-/// Process-wide cache of loaded models, keyed by GGUF path. `LlamaModel` is
-/// never freed once loaded (a `GgufEmbedder`'s context borrows it for
-/// `'static`), so this makes "load each distinct GGUF path at most once" a
-/// guarantee this crate provides, not an obligation callers have to
-/// remember — two `GgufEmbedder::new` calls for the same path share one
-/// leaked model instead of silently leaking a second one.
-static MODEL_CACHE: OnceLock<Mutex<HashMap<PathBuf, &'static LlamaModel>>> = OnceLock::new();
+/// Process-wide cache of loaded models, keyed by GGUF path and GPU setting.
+/// Entries are `Weak`: a model is freed when the last embedder using it is
+/// dropped. While an embedder lives, a second `GgufEmbedder::new` with the
+/// same path and GPU setting shares its model instead of loading another.
+/// A CPU-only and a GPU model for one file are different keys, so they are
+/// never shared.
+type ModelKey = (PathBuf, Option<u32>);
+static MODEL_CACHE: OnceLock<Mutex<HashMap<ModelKey, Weak<LlamaModel>>>> = OnceLock::new();
 
-fn get_or_load_model(gguf_path: &Path, gpu_layers: Option<u32>) -> Result<&'static LlamaModel, GgufEmbedError> {
+fn get_or_load_model(gguf_path: &Path, gpu_layers: Option<u32>) -> Result<Arc<LlamaModel>, GgufEmbedError> {
     let cache = MODEL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = cache.lock().map_err(|_| GgufEmbedError::LockPoisoned)?;
-    if let Some(model) = guard.get(gguf_path) {
+    let key: ModelKey = (gguf_path.to_path_buf(), gpu_layers);
+    if let Some(model) = guard.get(&key).and_then(Weak::upgrade) {
         return Ok(model);
     }
+    // Drop entries whose models have been freed, so the map does not grow.
+    guard.retain(|_, weak| weak.strong_count() > 0);
     let backend = backend()?;
     let mut params = LlamaModelParams::default();
     if let Some(n) = gpu_layers {
@@ -152,15 +157,16 @@ fn get_or_load_model(gguf_path: &Path, gpu_layers: Option<u32>) -> Result<&'stat
     }
     let model = LlamaModel::load_from_file(backend, gguf_path, &params)
         .map_err(|e| GgufEmbedError::ModelLoad { path: gguf_path.to_path_buf(), reason: e.to_string() })?;
-    let model: &'static LlamaModel = Box::leak(Box::new(model));
-    guard.insert(gguf_path.to_path_buf(), model);
+    let model = Arc::new(model);
+    guard.insert(key, Arc::downgrade(&model));
     Ok(model)
 }
 
-/// Loads a GGUF embedding model via llama.cpp and produces fixed-dimension,
-/// L2-normalized embedding vectors. See the crate docs for scope.
-pub struct GgufEmbedder {
-    model: &'static LlamaModel,
+/// A loaded model and the one persistent context made from it.
+///
+/// Field order matters: Rust drops fields in declaration order, so `ctx`
+/// (which borrows the model) is freed before `model` is released.
+struct ModelAndContext {
     // Holds the one persistent llama.cpp context (one model, one Metal
     // queue, one KV-cache buffer) AND serializes access to it. This design
     // assumes embeds run off any hot path (batch ingest, not interactive
@@ -170,6 +176,31 @@ pub struct GgufEmbedder {
     // allocated/freed. Do not parallelize this without re-justifying
     // `SendLlamaContext`'s unsafe impl above.
     ctx: Mutex<SendLlamaContext>,
+    model: Arc<LlamaModel>,
+}
+
+impl ModelAndContext {
+    fn new(model: Arc<LlamaModel>, backend: &LlamaBackend, ctx_params: LlamaContextParams) -> Result<Self, GgufEmbedError> {
+        // SAFETY: the model lives at a fixed address inside its `Arc`
+        // allocation, which this struct keeps alive through `model`. The
+        // context is declared before `model`, so it is dropped first and
+        // never outlives the model it borrows. This `'static` reference is
+        // used only to build `ctx`, and it never leaves this struct.
+        let model_ref: &'static LlamaModel = unsafe { &*Arc::as_ptr(&model) };
+        let ctx = model_ref
+            .new_context(backend, ctx_params)
+            .map_err(|e| GgufEmbedError::ContextCreation(e.to_string()))?;
+        Ok(Self {
+            ctx: Mutex::new(SendLlamaContext(ctx)),
+            model,
+        })
+    }
+}
+
+/// Loads a GGUF embedding model via llama.cpp and produces fixed-dimension,
+/// L2-normalized embedding vectors. See the crate docs for scope.
+pub struct GgufEmbedder {
+    loaded: ModelAndContext,
     dimension: usize,
     n_ctx: usize,
     max_seqs: usize,
@@ -188,12 +219,9 @@ impl GgufEmbedder {
     fn load_blocking(gguf_path: PathBuf, config: GgufEmbedderConfig) -> Result<Self, GgufEmbedError> {
         let model = get_or_load_model(&gguf_path, config.gpu_layers)?;
         let backend = backend()?;
-        let ctx = model
-            .new_context(backend, Self::ctx_params(config.n_ctx, config.max_seqs))
-            .map_err(|e| GgufEmbedError::ContextCreation(e.to_string()))?;
+        let loaded = ModelAndContext::new(model, backend, Self::ctx_params(config.n_ctx, config.max_seqs))?;
         Ok(Self {
-            model,
-            ctx: Mutex::new(SendLlamaContext(ctx)),
+            loaded,
             dimension: config.dimension,
             n_ctx: config.n_ctx as usize,
             max_seqs: config.max_seqs as usize,
@@ -221,6 +249,11 @@ impl GgufEmbedder {
 
     pub fn dimension(&self) -> usize {
         self.dimension
+    }
+
+    /// Tokens in `text` as embedded, including the start and end tokens, before any cut.
+    pub fn count_tokens(&self, text: &str) -> usize {
+        self.loaded.model.vocab().tokenize(text.as_bytes(), true, true).len()
     }
 
     /// Synchronous batch embed. One context for the whole batch; each text is
@@ -262,7 +295,7 @@ impl GgufEmbedder {
 
     fn embed_blocking_inner(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, GgufEmbedError> {
         let dim = self.dimension;
-        let mut ctx = self.ctx.lock().map_err(|_| GgufEmbedError::LockPoisoned)?;
+        let mut ctx = self.loaded.ctx.lock().map_err(|_| GgufEmbedError::LockPoisoned)?;
 
         // Tokenize + truncate every text up front. Empty texts short-circuit
         // to a zero vector and never enter a batch; everything else is
@@ -275,7 +308,7 @@ impl GgufEmbedder {
         for (i, text) in texts.iter().enumerate() {
             // add_special + parse_special both true: the same flags the old
             // `str_to_token(text, AddBos::Always)` passed to llama_tokenize.
-            let mut tokens = self.model.vocab().tokenize(text.as_bytes(), true, true);
+            let mut tokens = self.loaded.model.vocab().tokenize(text.as_bytes(), true, true);
             tokens.truncate(n_ctx);
             if tokens.is_empty() {
                 out[i] = vec![0.0; dim];
@@ -488,6 +521,66 @@ mod tests {
             let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
             assert!(dot > 0.9999, "batch {i} diverged across repeated calls: cosine sim {dot}");
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "loads the real GGUF model"]
+    async fn cpu_and_gpu_embedders_do_not_share_a_model() {
+        let path = test_gguf_path();
+        let config = |gpu: Option<u32>| GgufEmbedderConfig::new(128).with_gpu_layers(gpu);
+        let a = GgufEmbedder::new(path.clone(), config(Some(0))).await.expect("load A");
+        let b = GgufEmbedder::new(path.clone(), config(None)).await.expect("load B");
+        let c = GgufEmbedder::new(path.clone(), config(Some(0))).await.expect("load C");
+        assert!(
+            !Arc::ptr_eq(&a.loaded.model, &b.loaded.model),
+            "a CPU embedder and a GPU embedder for one file share one model"
+        );
+        assert!(
+            Arc::ptr_eq(&a.loaded.model, &c.loaded.model),
+            "two CPU embedders for one file did not share their model"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "loads the real GGUF model"]
+    async fn model_is_freed_with_its_last_embedder_and_reloads_identically() {
+        let path = test_gguf_path();
+        let first = GgufEmbedder::new(path.clone(), test_config()).await.expect("load first");
+        let second = GgufEmbedder::new(path.clone(), test_config()).await.expect("load second");
+        assert!(
+            Arc::ptr_eq(&first.loaded.model, &second.loaded.model),
+            "same path and GPU setting did not share one model while an embedder was alive"
+        );
+
+        let text = "A sentence to compare across a reload.".to_string();
+        let before = first.embed(&text).await.expect("embed before drop");
+        let weak = Arc::downgrade(&first.loaded.model);
+        let key: ModelKey = (path.clone(), test_config().gpu_layers);
+        drop(first);
+        drop(second);
+
+        assert!(weak.upgrade().is_none(), "model is still alive after its last embedder was dropped");
+        let cached = MODEL_CACHE
+            .get()
+            .expect("cache initialised")
+            .lock()
+            .expect("cache lock")
+            .get(&key)
+            .and_then(Weak::upgrade);
+        assert!(cached.is_none(), "cache entry still upgrades after the last embedder was dropped");
+
+        let third = GgufEmbedder::new(path.clone(), test_config()).await.expect("reload");
+        let after = third.embed(&text).await.expect("embed after reload");
+        let dot: f32 = before.iter().zip(after.iter()).map(|(x, y)| x * y).sum();
+        assert!(dot > 0.9999, "vector changed across a reload: cosine sim {dot}");
+    }
+
+    #[tokio::test]
+    #[ignore = "loads the real GGUF model"]
+    async fn count_tokens_counts_the_whole_text() {
+        let embedder = GgufEmbedder::new(test_gguf_path(), test_config()).await.expect("load embedder");
+        assert!(embedder.count_tokens("hello") >= 3);
+        assert!(embedder.count_tokens(&"word ".repeat(3000)) > 2048);
     }
 
     #[tokio::test]
