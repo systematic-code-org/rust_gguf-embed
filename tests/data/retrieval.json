@@ -61,6 +61,26 @@
   {"text":"find rows with the same email address","expect":"n33","group":"code"},
   {"text":"which folders are eating my disk space","expect":"n35","group":"code"},
   {"text":"undo my last commit but keep my work","expect":"n36","group":"code"},
-  {"text":"make a div sit in the middle of the screen","expect":"n39","group":"code"}
+  {"text":"make a div sit in the middle of the screen","expect":"n39","group":"code"},
+  {"text":"can the owner of my flat charge me that much extra","expect":"n13","group":"hard"},
+  {"text":"stop grinding my teeth while asleep","expect":"n11","group":"hard"},
+  {"text":"could we get our files back if the house burned down","expect":"n16","group":"hard"},
+  {"text":"how would relatives get into our logins in a crisis","expect":"n17","group":"hard"},
+  {"text":"why am I always tired when the alarm goes off","expect":"n10","group":"hard"},
+  {"text":"how fast can I increase my weekly distance","expect":"n08","group":"hard"},
+  {"text":"stars look blurry and doubled through the lens","expect":"n24","group":"hard"},
+  {"text":"my fingers cannot hold all the strings down","expect":"n25","group":"hard"},
+  {"text":"the big leafy houseplant has outgrown its container","expect":"n03","group":"hard"},
+  {"text":"when must the vehicle get its safety check","expect":"n14","group":"hard"},
+  {"text":"seasoning broth with fermented soybean paste without ruining the flavour","expect":"n06","group":"hard"},
+  {"text":"getting a chewy base for a margherita","expect":"n05","group":"hard"},
+  {"text":"how to stay focused on hard thinking","expect":"n21","group":"hard"},
+  {"text":"good things to quiz a job applicant on about troubleshooting","expect":"n23","group":"hard"},
+  {"text":"things I must not forget in my hand luggage","expect":"n19","group":"hard"},
+  {"text":"where to sleep and which trains to take in Asia","expect":"n18","group":"hard"},
+  {"text":"load a spreadsheet export into dictionaries","expect":"n34","group":"hard"},
+  {"text":"check that a string looks like a calendar day","expect":"n40","group":"hard"},
+  {"text":"why does every code change reinstall all my libraries in the image","expect":"n38","group":"hard"},
+  {"text":"avoid a memory leak from a subscription when the widget goes away","expect":"n37","group":"hard"}
  ]
 }

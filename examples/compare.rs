@@ -339,8 +339,8 @@ fn cosine(args: &[String]) -> Result<(), Box<dyn Error>> {
     let read = |path: &str| -> Result<Vec<Vec<f32>>, Box<dyn Error>> {
         let dump: Dump = serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))?;
         check_vectors(&dump.vectors).map_err(|e| format!("{path}: {e}"))?;
-        if dump.vectors.len() != 60 {
-            return Err(format!("{path}: expected 60 vectors, found {}", dump.vectors.len()).into());
+        if dump.vectors.len() != 80 {
+            return Err(format!("{path}: expected 80 vectors, found {}", dump.vectors.len()).into());
         }
         Ok(dump.vectors)
     };
