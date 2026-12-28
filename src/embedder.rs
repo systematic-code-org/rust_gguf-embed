@@ -247,6 +247,14 @@ impl GgufEmbedder {
         self.loaded.model.vocab().tokenize(text.as_bytes(), true, true).len()
     }
 
+    /// The tokens `text` is embedded as: the tokenizer's start and end tokens,
+    /// cut to `n_ctx` with the end token kept. [`Self::embed_blocking`] uses
+    /// this and nothing else to tokenize, so a test of this method tests what
+    /// is embedded.
+    fn tokens_within_context(&self, text: &str) -> Vec<LlamaToken> {
+        cut_to_context(self.loaded.model.vocab().tokenize(text.as_bytes(), true, true), self.n_ctx)
+    }
+
     /// Synchronous batch embed. One context for the whole batch; each text is
     /// decoded as a single mean-pooled sequence. Returns vectors
     /// truncated+normalized to this embedder's configured dimension.
@@ -301,7 +309,7 @@ impl GgufEmbedder {
         for (i, text) in texts.iter().enumerate() {
             // add_special + parse_special both true: the same flags the old
             // `str_to_token(text, AddBos::Always)` passed to llama_tokenize.
-            let tokens = cut_to_context(self.loaded.model.vocab().tokenize(text.as_bytes(), true, true), n_ctx);
+            let tokens = self.tokens_within_context(text);
             if tokens.is_empty() {
                 out[i] = vec![0.0; dim];
                 continue;
@@ -673,6 +681,62 @@ mod tests {
         let embedder = GgufEmbedder::new(test_gguf_path(), test_config()).await.expect("load embedder");
         assert!(embedder.count_tokens("hello") >= 3);
         assert!(embedder.count_tokens(&"word ".repeat(3000)) > 2048);
+    }
+
+    /// The two models this crate is used with: EmbeddingGemma 1 (`GGUF`) and
+    /// EmbeddingGemma 2 (`GGUF_2`). Both must be set.
+    fn both_models() -> Vec<(&'static str, PathBuf)> {
+        ["GGUF", "GGUF_2"]
+            .into_iter()
+            .map(|var| {
+                let path = std::env::var(var).unwrap_or_else(|_| panic!("set {var} to a GGUF model path"));
+                (var, PathBuf::from(path))
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    #[ignore = "loads the real GGUF models: set GGUF and GGUF_2"]
+    async fn text_over_and_at_n_ctx_is_cut_and_kept_for_both_models() {
+        for (var, path) in both_models() {
+            let embedder = GgufEmbedder::new(path, test_config()).await.expect("load embedder");
+            let n_ctx = embedder.n_ctx;
+            let vocab = embedder.loaded.model.vocab();
+
+            // Over the limit: exactly n_ctx tokens, the first n_ctx - 1 are the
+            // untruncated ones, and the last is the end token the tokenizer
+            // added to the whole text.
+            let over = "The quick brown fox jumps over the lazy dog. ".repeat(400);
+            let full = vocab.tokenize(over.as_bytes(), true, true);
+            assert!(full.len() > n_ctx, "{var}: test text is not over the limit");
+            let cut = embedder.tokens_within_context(&over);
+            assert_eq!(cut.len(), n_ctx, "{var}: over-limit text was not cut to n_ctx");
+            assert_eq!(cut[..n_ctx - 1], full[..n_ctx - 1], "{var}: the kept tokens changed");
+            assert_eq!(cut[n_ctx - 1], full[full.len() - 1], "{var}: the end token was lost");
+            assert!(
+                vocab.is_eog(cut[n_ctx - 1]),
+                "{var}: the last token is not end-of-text (eos {:?}, eot {:?})",
+                vocab.eos(),
+                vocab.eot()
+            );
+
+            // Exactly at the limit: unchanged.
+            let mut at_limit = String::from("The");
+            while vocab.tokenize(at_limit.as_bytes(), true, true).len() < n_ctx {
+                at_limit.push_str(" cat");
+            }
+            let full = vocab.tokenize(at_limit.as_bytes(), true, true);
+            assert_eq!(full.len(), n_ctx, "{var}: built the wrong length");
+            assert_eq!(embedder.tokens_within_context(&at_limit), full, "{var}: text at the limit changed");
+
+            // Short: unchanged.
+            let short = "a short note";
+            assert_eq!(
+                embedder.tokens_within_context(short),
+                vocab.tokenize(short.as_bytes(), true, true),
+                "{var}: short text changed"
+            );
+        }
     }
 
     #[tokio::test]
