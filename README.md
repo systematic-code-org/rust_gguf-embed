@@ -53,13 +53,30 @@ release newer than 0.1.161 includes it.
 two vector dumps. Build it with `cargo build --release --example compare`; the
 commands are in section 9 of the comparison document.
 
-## `catuskoti` feature
+## Settings
 
-Off by default. Turns on `impl catuskoti::traits::Embedder for GgufEmbedder`,
-so catuskoti-based consumers (episutra, concordium) don't need their own
-adapter shim. Pulls in `catuskoti` as a path dependency — assumes catuskoti
-is checked out as a sibling under `systematic-action/concordium`, same
-layout episutra and the rest of `my-libs` already assume.
+`GgufEmbedder::new` refuses a setting it cannot run with, before the model file
+is read, with `GgufEmbedError::InvalidConfig { field, reason }`:
+
+- `n_ctx`: a multiple of 256 from 256 to 8192 (default 2048);
+- `max_seqs`: from 1 to 256 (default 8);
+- `dimension`: at least 1, and not above the model's output width (768 for both
+  EmbeddingGemma models; checked once the model is loaded).
+
+## Exit on macOS
+
+On macOS the process aborts at exit (`ggml-metal-device.m`, `rsets->data count`)
+while a GPU model is still loaded. An app must drop its `GgufEmbedder`s, and any
+llama.cpp model of its own, before it exits. The library does not work around
+this.
+
+## Tests
+
+Unit tests need no model: `cargo test`. The real-model tests are `#[ignore]`d.
+Set `GGUF` to an EmbeddingGemma 1 file and `GGUF_2` to an EmbeddingGemma 2 file,
+then run `cargo test -- --ignored --test-threads=1`. The tests that check both
+models (the end-token cut, the dimension width) panic unless both variables are
+set. The boundary tests in `tests/token_boundaries.rs` read `GGUF` only.
 
 ## History
 
