@@ -2,16 +2,17 @@
 //! L2-normalized embedding vectors via llama.cpp.
 //!
 //! Scope is deliberately narrow: the llama.cpp backend singleton, model +
-//! context lifetime, tokenize/batch/pool, MRL truncate+normalize, and the
-//! `unsafe impl Send` this requires (see [`embedder`] module docs). Model
+//! context lifetime, tokenize/batch/pool, MRL truncate+normalize, and the one
+//! `unsafe` block that ties the context to its model (see [`embedder`]
+//! module docs). Model
 //! *acquisition* (which URL, which model, download/caching policy) is the
 //! caller's problem — this crate only ever takes a [`std::path::PathBuf`]
 //! to an already-present file.
 //!
 //! Extracted from episutra-frb (2026-09-21) so concordium/catuskoti could
 //! share the same llama.cpp embedder implementation — including its
-//! hand-justified `unsafe impl Send for SendLlamaContext` — rather than
-//! duplicating it. See that impl's doc comment before touching it.
+//! hand-justified `unsafe` model borrow in `ModelAndContext` — rather than
+//! duplicating it. See that block's SAFETY comment before touching it.
 
 /// Re-exported so consumers that need raw llama.cpp types (episutra's text
 /// generator) take the version from this crate instead of pinning their own;

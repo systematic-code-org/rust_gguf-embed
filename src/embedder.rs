@@ -98,31 +98,6 @@ fn bucket_by_token_budget(token_counts: &[usize], max_tokens: usize, max_seqs: u
     buckets
 }
 
-/// Wraps `LlamaContext` so it can live behind a `Mutex` inside `GgufEmbedder`.
-/// `LlamaContext` has no `Send`/`Sync` impl anywhere in `llama-cpp-2`
-/// (it holds a raw `NonNull<llama_context>`) — safe here because `LlamaModel`
-/// itself already asserts `Send + Sync`, and every `LlamaContext` method used
-/// in this file (`encode`, `clear_kv_cache`, `embeddings_seq_ith`) only
-/// requires non-concurrent access, which the enclosing `Mutex` already
-/// guarantees — never that the context stays pinned to the thread that
-/// created it. If you add a call to a different `LlamaContext` method here,
-/// re-check that it holds too before relying on this impl.
-struct SendLlamaContext(LlamaContext<'static>);
-unsafe impl Send for SendLlamaContext {}
-
-impl std::ops::Deref for SendLlamaContext {
-    type Target = LlamaContext<'static>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for SendLlamaContext {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 /// Process-wide cache of loaded models, keyed by GGUF path and GPU setting.
 /// Entries are `Weak`: a model is freed when the last embedder using it is
 /// dropped. While an embedder lives, a second `GgufEmbedder::new` with the
@@ -183,9 +158,9 @@ struct ModelAndContext {
     // request/response) — serializing is the safe, simple choice under that
     // assumption. Built once at load time instead of per `embed_blocking`
     // call so the n_ctx-token KV-cache buffer isn't repeatedly
-    // allocated/freed. Do not parallelize this without re-justifying
-    // `SendLlamaContext`'s unsafe impl above.
-    ctx: Mutex<SendLlamaContext>,
+    // allocated/freed. Do not parallelize this without first checking that
+    // the llama.cpp calls made on it are safe to run concurrently.
+    ctx: Mutex<LlamaContext<'static>>,
     model: Arc<LlamaModel>,
 }
 
@@ -201,7 +176,7 @@ impl ModelAndContext {
             .new_context(backend, ctx_params)
             .map_err(|e| GgufEmbedError::ContextCreation(e.to_string()))?;
         Ok(Self {
-            ctx: Mutex::new(SendLlamaContext(ctx)),
+            ctx: Mutex::new(ctx),
             model,
         })
     }
@@ -307,9 +282,11 @@ impl GgufEmbedder {
         let dim = self.dimension;
         let mut ctx = self.loaded.ctx.lock().map_err(|_| GgufEmbedError::LockPoisoned)?;
 
-        // Tokenize + truncate every text up front. Empty texts short-circuit
-        // to a zero vector and never enter a batch; everything else is
-        // queued for bucketing so bucket decisions use real (post-
+        // Tokenize + truncate every text up front. A text that tokenizes to
+        // nothing gets a zero vector and never enters a batch. That branch is
+        // only a guard: the tokenizer adds start and end tokens, so in
+        // practice an empty text is embedded like any other. Everything else
+        // is queued for bucketing so bucket decisions use real (post-
         // truncation) token counts.
         let n_ctx = self.n_ctx;
         let mut out: Vec<Vec<f32>> = vec![Vec::new(); texts.len()];

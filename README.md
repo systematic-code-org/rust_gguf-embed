@@ -8,10 +8,10 @@ embedding vectors via [llama.cpp](https://github.com/ggml-org/llama.cpp)
 
 In: the llama.cpp backend singleton (`backend()`, process-global — may only
 init once per process), model + context lifetime, tokenize/batch/pool, MRL
-truncate+normalize, and the `unsafe impl Send for SendLlamaContext` this
-requires (see its doc comment in `src/embedder.rs` before touching it — the
-soundness argument is scoped to the exact set of `LlamaContext` methods
-called there).
+truncate+normalize, and the one `unsafe` block that ties the context to its
+model (see the SAFETY comment on `ModelAndContext::new` in `src/embedder.rs`
+before touching it). `LlamaContext` is `Send` in llama-cpp-2 itself, so the
+context sits in a plain `Mutex`.
 
 Out: model *acquisition* — which URL, which model, download/caching policy.
 Callers pass a `PathBuf` to an already-present file.
@@ -41,8 +41,8 @@ layout episutra and the rest of `my-libs` already assume.
 ## History
 
 Extracted from `episutra-frb` (2026-09-21) so concordium/catuskoti could
-reuse the same implementation — including the hand-justified `unsafe impl`
-above — rather than duplicating it. Four things were fixed in the move that
+reuse the same implementation — including the hand-justified `unsafe` model
+borrow above — rather than duplicating it. Four things were fixed in the move that
 were correct inside episutra but stop being correct once shared: `eprintln!`
 heartbeat logging → `tracing::warn!`; a hardcoded env-var GPU-layers read →
 a `GgufEmbedderConfig` field (callers that want env-var control compute it
@@ -57,5 +57,5 @@ a transient embed failure.
 Deliberately unchanged: the serialized single-context design (one `Mutex`
 around the one `LlamaContext`) — embeds are assumed to run off any hot path
 (batch ingest, not interactive request/response). Parallelizing this would
-break the `unsafe impl Send` justification above; don't, without re-justifying
-it first.
+break the serialized-access argument above; don't, without re-checking the
+concurrency of every llama.cpp call made on the context first.
