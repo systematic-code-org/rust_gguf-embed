@@ -418,7 +418,10 @@ mod tests {
         let missing = std::env::temp_dir().join("gguf-embed-does-not-exist.gguf");
         for _ in 0..2 {
             match get_or_load_model(&missing, None) {
-                Err(GgufEmbedError::ModelLoad { path, .. }) => assert_eq!(path, missing),
+                Err(GgufEmbedError::ModelLoad { path, reason }) => {
+                    assert_eq!(path, missing);
+                    assert_eq!(reason, "file not found");
+                }
                 Err(other) => panic!("expected ModelLoad, got {other}"),
                 Ok(_) => panic!("loaded a model from a missing file"),
             }
