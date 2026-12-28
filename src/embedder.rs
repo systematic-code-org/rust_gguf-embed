@@ -454,6 +454,13 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ctx_params_caps_threads_at_four() {
+        let params = GgufEmbedder::ctx_params(2048, 8);
+        assert!(params.n_threads() <= 4, "n_threads {} > 4", params.n_threads());
+        assert!(params.n_threads_batch() <= 4, "n_threads_batch {} > 4", params.n_threads_batch());
+    }
+
     // ── Real-GGUF regression tests ───────────────────────────────────────
     //
     // `#[ignore]`d — these load an actual GGUF file. Set GGUF=/path/to/model.gguf
