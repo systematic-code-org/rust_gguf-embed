@@ -133,8 +133,18 @@ type ModelKey = (PathBuf, Option<u32>);
 static MODEL_CACHE: OnceLock<Mutex<HashMap<ModelKey, Weak<LlamaModel>>>> = OnceLock::new();
 
 fn get_or_load_model(gguf_path: &Path, gpu_layers: Option<u32>) -> Result<Arc<LlamaModel>, GgufEmbedError> {
+    // llama-cpp-2 panics on a missing file in debug builds, and that panic
+    // would happen with the cache lock held. Check first.
+    if !gguf_path.is_file() {
+        return Err(GgufEmbedError::ModelLoad {
+            path: gguf_path.to_path_buf(),
+            reason: "file not found".into(),
+        });
+    }
     let cache = MODEL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = cache.lock().map_err(|_| GgufEmbedError::LockPoisoned)?;
+    // A panic while the lock is held only poisons it; the map itself stays
+    // usable, so take the guard back instead of failing every later load.
+    let mut guard = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let key: ModelKey = (gguf_path.to_path_buf(), gpu_layers);
     if let Some(model) = guard.get(&key).and_then(Weak::upgrade) {
         return Ok(model);
@@ -418,6 +428,20 @@ mod tests {
         // silently corrupting any chunk over that per-seq ceiling. Verified
         // against llama-context.cpp:215-228 in the vendored llama.cpp source.
         assert!(GgufEmbedder::ctx_params(2048, 8).kv_unified());
+    }
+
+    #[test]
+    fn missing_model_file_is_a_load_error_every_time() {
+        // No model file needed: the path does not exist. A second failure
+        // must also be a ModelLoad error, not a poisoned-lock error.
+        let missing = std::env::temp_dir().join("gguf-embed-does-not-exist.gguf");
+        for _ in 0..2 {
+            match get_or_load_model(&missing, None) {
+                Err(GgufEmbedError::ModelLoad { path, .. }) => assert_eq!(path, missing),
+                Err(other) => panic!("expected ModelLoad, got {other}"),
+                Ok(_) => panic!("loaded a model from a missing file"),
+            }
+        }
     }
 
     // ── Real-GGUF regression tests ───────────────────────────────────────
