@@ -262,6 +262,9 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             .iter()
             .map(|n| document_text(&n.title, &n.text))
             .collect();
+        // Untimed warm-up of the same batch: the first GPU batch compiles
+        // shaders and would otherwise inflate batch40_ms.
+        embedder.embed_batch(&docs_text).await?;
         let t = Instant::now();
         let doc_vecs = embedder.embed_batch(&docs_text).await?;
         let batch40_ms = ms(t.elapsed());
