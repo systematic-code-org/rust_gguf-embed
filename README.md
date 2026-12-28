@@ -30,6 +30,29 @@ Texts are embedded as given. For EmbeddingGemma, write them with
 store `embedding_gemma::FORMAT` with the vectors: it names the wording and how
 this crate makes a vector (pooling, cutting, normalizing).
 
+## EmbeddingGemma 2
+
+`embeddinggemma-2-Q8_0.gguf` (`ggml-org/embeddinggemma-2-GGUF`) runs here. Its
+vectors are 768 wide, like the 300m model: cut to 512, 256 or 128 and
+normalised exactly as before (`embedding_gemma::FORMAT`). Never run it in
+float16: the model card says so, and it gives NaN. Measured results and
+the 128-dimension quality are in `docs/embeddinggemma-2-comparison.md`.
+
+## Git pin for llama.cpp
+
+`llama-cpp-2` and `llama-cpp-sys-2` are pinned to a git commit of
+`dialai-ca/llama-cpp-rs` (`d94c594`, llama.cpp v0.9.0). No published release
+has the `gemma-embedding2` architecture yet (the newest, 0.1.161, does not).
+Both lines must use the same URL and rev. Move back to crates.io once a
+release newer than 0.1.161 includes it.
+
+## Comparing models
+
+`examples/compare.rs` runs one setup against the fixed set in
+`tests/data/retrieval.json` and prints one JSON line. `compare cosine` compares
+two vector dumps. Build it with `cargo build --release --example compare`; the
+commands are in section 9 of the comparison document.
+
 ## `catuskoti` feature
 
 Off by default. Turns on `impl catuskoti::traits::Embedder for GgufEmbedder`,

@@ -4,6 +4,9 @@
 //! [`crate::GgufEmbedder`] embeds a text as it is given, for any model, so a
 //! caller that loads EmbeddingGemma writes its texts with these functions
 //! first. Vector size and similarity cut-off stay the caller's choice.
+//!
+//! EmbeddingGemma 2 uses the same labels; its model card is at
+//! <https://huggingface.co/google/embeddinggemma-2>.
 
 /// Names how a vector is made: the strings below, and how
 /// [`crate::GgufEmbedder`] turns them into a vector (start token added, cut

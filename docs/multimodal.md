@@ -1,9 +1,10 @@
 # Multimodal embeddings (design, not implemented)
 
-Status: design only, written 2026-10-14. Nothing here can be run until a
-`llama-cpp-sys-2` release vendors llama.cpp with the `gemma-embedding2`
-architecture (llama.cpp PR #30054, merged 2026-10-06). See episutra's
-`docs/known-issues.md`, "EmbeddingGemma 2 swap".
+Status: design only, written 2026-10-14. Text now runs on EmbeddingGemma 2
+through a git pin of llama-cpp-rs (see the README, "Git pin for llama.cpp").
+Images and audio are still not built: the libmtmd path below has not been
+written or run. Episutra's `docs/known-issues.md`, "EmbeddingGemma 2 swap",
+still describes the old block.
 
 ## What the model needs
 
