@@ -10,11 +10,17 @@
 
 /// Names how a vector is made: the strings below, and how
 /// [`crate::GgufEmbedder`] turns them into a vector (start token added, cut
-/// at `n_ctx` tokens, mean of all tokens, first `dimension` numbers, scaled
-/// to length 1). Store it with the vectors, together with the model file and
-/// the size: vectors made another way cannot be compared. A change to any of
-/// these needs a new name. A caller that sets its own `n_ctx` adds that too.
-pub const FORMAT: &str = "labels-1";
+/// at `n_ctx` tokens with the end token kept, mean of all tokens, first
+/// `dimension` numbers, scaled to length 1). Store it with the vectors,
+/// together with the model file and the size: vectors made another way cannot
+/// be compared. A change to any of these needs a new name. A caller that sets
+/// its own `n_ctx` adds that too.
+///
+/// `labels-2` keeps the end token of a text over `n_ctx` (`labels-1` dropped
+/// it). Texts under `n_ctx` get the same vectors as before; only vectors of
+/// over-long texts change, so vectors named `labels-1` must not be mixed with
+/// them.
+pub const FORMAT: &str = "labels-2";
 
 /// A search.
 pub fn query_text(text: &str) -> String {
@@ -38,8 +44,8 @@ mod tests {
     /// Stored vectors depend on all of this. If a line here has to change,
     /// `FORMAT` needs a new name.
     #[test]
-    fn labels_1_is_exactly_this() {
-        assert_eq!(FORMAT, "labels-1");
+    fn labels_2_is_exactly_this() {
+        assert_eq!(FORMAT, "labels-2");
         assert_eq!(query_text("ferns"), "task: search result | query: ferns");
         assert_eq!(document_text(" Garden ", "Water the ferns"), "title: Garden | text: Water the ferns");
         assert_eq!(document_text(" ", "Water the ferns"), "title: none | text: Water the ferns");

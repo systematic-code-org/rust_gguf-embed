@@ -299,8 +299,7 @@ impl GgufEmbedder {
         for (i, text) in texts.iter().enumerate() {
             // add_special + parse_special both true: the same flags the old
             // `str_to_token(text, AddBos::Always)` passed to llama_tokenize.
-            let mut tokens = self.loaded.model.vocab().tokenize(text.as_bytes(), true, true);
-            tokens.truncate(n_ctx);
+            let tokens = cut_to_context(self.loaded.model.vocab().tokenize(text.as_bytes(), true, true), n_ctx);
             if tokens.is_empty() {
                 out[i] = vec![0.0; dim];
                 continue;
@@ -351,9 +350,43 @@ impl GgufEmbedder {
     }
 }
 
+/// Cuts a token list to `n_ctx` tokens and keeps its last token. The last
+/// token is the end-of-text token the tokenizer adds; a plain truncate drops
+/// it, so an over-long text would be embedded without its end.
+fn cut_to_context<T: Copy>(mut tokens: Vec<T>, n_ctx: usize) -> Vec<T> {
+    if tokens.len() <= n_ctx {
+        return tokens;
+    }
+    if n_ctx == 0 {
+        tokens.clear();
+        return tokens;
+    }
+    let last = tokens[tokens.len() - 1];
+    tokens.truncate(n_ctx);
+    tokens[n_ctx - 1] = last;
+    tokens
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cut_to_context_over_the_limit_keeps_the_last_token() {
+        let cut = cut_to_context((0..10u32).collect(), 4);
+        assert_eq!(cut, vec![0, 1, 2, 9]);
+    }
+
+    #[test]
+    fn cut_to_context_at_or_under_the_limit_is_unchanged() {
+        assert_eq!(cut_to_context(vec![1u32, 2, 3, 4], 4), vec![1, 2, 3, 4]);
+        assert_eq!(cut_to_context(vec![1u32, 2, 3], 4), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn cut_to_context_empty_stays_empty() {
+        assert_eq!(cut_to_context(Vec::<u32>::new(), 4), Vec::<u32>::new());
+    }
 
     #[test]
     fn bucket_by_token_budget_empty_input() {
